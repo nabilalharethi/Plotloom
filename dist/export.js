@@ -46,6 +46,14 @@ const Exporter = (() => {
     cursor+=16;
     const info=[];
     if(s.source)info.push('Source: '+s.source);
+    if(s.board?.filters.length){
+      info.push(model.values.length+' of '+s.data.values.length+' rows');
+      for(const rule of s.board.filters){
+        const detail=rule.kind==='set'?rule.values.length>4?rule.values.length+' values':rule.values.map(v=>v||'(blank)').join(', '):
+          rule.kind==='range'?rule.min+' to '+rule.max:rule.kind;
+        info.push(s.data.cols[rule.col]+' · '+detail);
+      }
+    }
     info.push(s.kind==='Scatter'?model.measure:(s.y===-1?'Row count':s.agg+' of '+model.measure));
     if(d.foot)info.push(d.foot);
     if(s.kind==='Stream')info.push('Band thickness measures value');

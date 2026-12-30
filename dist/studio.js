@@ -3,6 +3,8 @@ const $=q=>document.querySelector(q);
 const $$=q=>[...document.querySelectorAll(q)];
 const {esc,format,short,compact,names,palettes,colorAt,clamp,sum}=Charts;
 const icons={
+  filter:'M3 4h18l-7 9v6l-4 2v-8z',pivot:'M3 5h18v15H3z M9 5v15 M3 11h18 M14 16h3m-1.5-1.5v3',
+  calc:'M3 19q4 3 6-7l1-5q1-5 5-3 M5 10h8m1 3 6 7m-6 0 6-7',
   undo:'M9 5 4 10l5 5 M4 10h10a6 6 0 0 1 0 12h-2',redo:'m15 5 5 5-5 5 M20 10H10a6 6 0 0 0 0 12h2',
   upload:'M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4 M12 16V3m-5 5 5-5 5 5',
   download:'M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4 M12 3v13m-5-5 5 5 5-5',
@@ -55,18 +57,25 @@ function openDialog(title,content,wide=false) {
 function error(e){$('#modal .error').textContent=e.message||String(e);}
 function base(example) {
   return {palette:'Spectrum',grid:true,legend:true,smooth:true,agg:'Sum',hidden:[],note:null,lo:0,hi:Infinity,
-    project:example.data.name,...example};
+    raw:example.data,formulas:[],board:Analysis.initial(example.data),project:example.data.name,...example};
 }
 function loadExample(i){change(base(examples[i]),true,true);}
+function currentModel(s){
+  const values=Analysis.filter(s.data,s.board.filters);
+  try{return {...Model.aggregate({...s.data,values},s),values};}
+  catch(e){return {problem:e.message,groups:[],keys:[],series:[],axis:[],values};}
+}
 function change(patch,remap=false,replace=false,keepFields=false) {
   const next=replace ? patch : {...state,...patch};
   try {
-    const m=Model.aggregate(next.data,next);
-    if(remap)Object.assign(next,{lo:0,hi:m.keys.length-1,hidden:[],note:null});
+    Analysis.validate(next.data,next.board);
+    const m=currentModel(next);
+    if(remap)Object.assign(next,{lo:0,hi:Math.max(0,m.keys.length-1),hidden:[],note:null});
     if(state)past=[...past.slice(-29),state];
     future=[]; state=next;model=m;
     if(modal.open)modal.close();
-    if(replace){currentTab='build';view='chart';search='';page=0;}
+    if(remap||replace){search='';page=0;}
+    if(replace){currentTab='build';view=next.home||'chart';}
     if(keepFields){
       $('#undo').disabled=false;$('#redo').disabled=true;renderPreview();
     } else render();
@@ -74,7 +83,7 @@ function change(patch,remap=false,replace=false,keepFields=false) {
 }
 function restore(from,to){
   if(!from.length)return;
-  to.push(state);state=from.pop();model=Model.aggregate(state.data,state);
+  to.push(state);state=from.pop();model=currentModel(state);
   search='';page=0;render();
 }
 function render(){
@@ -90,6 +99,8 @@ function field(label,key,options,type) {
   return `<label class="field"><span>${label}</span><span class="control">${type?icon(type):''}<select data-field="${key}">${options.map(([k,v])=>`<option value="${esc(k)}" ${state[key]===k?'selected':''}>${esc(v)}</option>`).join('')}</select></span></label>`;
 }
 function editor() {
+  $('#tabs').hidden=view!=='chart';
+  if(view!=='chart')return Board.editor();
   const s=state;
   $$('[data-tab]').forEach(el=>el.setAttribute('aria-pressed',el.dataset.tab===currentTab));
   const cols=s.data.cols.map((c,i)=>[i,c]),nums=cols.filter(([i])=>s.data.types[i]==='number');
@@ -120,14 +131,17 @@ function editor() {
   } else $('#editnote').onclick=()=>{setView('chart');annotate();};
 }
 function setView(next) {
-  view=next;placement=false;renderPreview();
+  view=next;placement=false;editor();renderPreview();
 }
 function renderPreview() {
   const chart=view==='chart';
-  $$('[data-view]').forEach(el=>el.setAttribute('aria-pressed',el.dataset.view===view));
-  $('#paper').hidden=!chart;$('#note').hidden=!chart;$('#tableView').hidden=chart;
+  $$('#views [data-view]').forEach(el=>el.setAttribute('aria-pressed',el.dataset.view===view));
+  $('#paper').hidden=!chart;$('#note').hidden=!chart;$('#tableView').hidden=view!=='data';
+  $('#analysisView').hidden=chart||view==='data';
+  document.body.dataset.view=view;
+  Board.toolbar();
   $('#range').hidden=true;$('#status').textContent='';hideTip();
-  if(chart){plot();navigatorView();} else showTable();
+  if(chart){plot();navigatorView();} else if(view==='data')showTable();else Board.render();
 }
 function plot() {
   if(view!=='chart')return;
@@ -140,8 +154,10 @@ function plot() {
     `<button class="series" data-group="${i}" aria-pressed="${!s.hidden.includes(name)}" title="${esc(name)}">${s.kind==='Heatmap'?'':`<span class="dot" style="background:${colorAt(s.palette,i)}"></span>`}${esc(short(name,38))}</button>`).join('');
   const w=g.clientWidth,h=g.clientHeight;
   const why=[];
-  if(s.lo!==0||s.hi!==model.keys.length-1)why.push('Showing '+short(model.keys[s.lo],30)+' to '+short(model.keys[s.hi],30)+'.');
+  if(!model.problem&&(s.lo!==0||s.hi!==model.keys.length-1))why.push('Showing '+short(model.keys[s.lo],30)+' to '+short(model.keys[s.hi],30)+'.');
   try {
+    Model.check(model.values.length,'No rows match these filters.');
+    Model.check(!model.problem,model.problem);
     drawing=Charts.draw(model,s,w,h);
     g.innerHTML=`<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(drawing.label)}" tabindex="0" font-family="Inter,Arial,sans-serif" font-size="${w<475?11.8:12.5}" fill="#6a7084">${drawing.body}<g id="guide" pointer-events="none"></g></svg>`;
     g.style.cursor=placement?'copy':'crosshair';
@@ -152,8 +168,8 @@ function plot() {
     if(s.hidden.length && (!s.legend || s.kind==='Flow'))why.push('Some series are hidden.');
     if(s.kind==='Scatter'&&s.data.types[s.x]==='text')why.push('X positions follow category order.');
   } catch(e) {
-    drawing=null;g.innerHTML=`<div class="empty"><p>${esc(e.message)}</p><button class="btn" id="suggest">Use suggested chart</button></div>`;
-    $('#suggest').onclick=()=>change(Model.recommend(s.data),true);
+    drawing=null;g.innerHTML=`<div class="empty"><p>${esc(e.message)}</p><button class="btn" id="suggest">${model.values.length?'Use suggested chart':'Clear filters'}</button></div>`;
+    $('#suggest').onclick=()=>model.values.length?change(Model.recommend({...s.data,values:model.values}),true):Board.filters([]);
     $('#foot').replaceChildren();
   }
   $('#status').textContent=why.join(' ');
@@ -266,7 +282,8 @@ $('#legend').onpointerout=()=>$$('[data-series]').forEach(p=>p.style.opacity='')
 let search='',page=0;
 function showTable(){
   const data=state.data;
-  const rows=data.values.map((r,i)=>[i+1,...r]).filter(row=>!search||row.slice(1).some(v=>v.toLowerCase().includes(search.toLowerCase())));
+  const matching=new Set(model.values);
+  const rows=data.values.flatMap((r,i)=>matching.has(r)&&(!search||r.some(v=>v.toLowerCase().includes(search.toLowerCase())))?[[i+1,...r]]:[]);
   const pages=Math.max(1,Math.ceil(rows.length/50));page=clamp(page,0,pages-1);
   const table=$('#tableView');
   if(!$('#search')){
@@ -276,13 +293,13 @@ function showTable(){
   }
   $('#search').value=search;
   const cell=(value,j,tag)=>`<${tag} class="${data.types[j-1]==='number'?'num':''}" title="${esc(value)}">${esc(value)}</${tag}>`;
-  $('.scroll').innerHTML=`<table><thead><tr>${['#',...data.cols].map((c,j)=>cell(c,j,'th')).join('')}</tr></thead><tbody>${rows.slice(page*50,page*50+50).map(r=>'<tr>'+r.map((v,j)=>cell(v,j,'td')).join('')+'</tr>').join('')}</tbody></table>`;
-  $('.scroll').scrollTop=0;
-  $('.paging').innerHTML=`<span>${format(rows.length)} rows · Page ${page+1} of ${pages}</span><div><button id="prev" ${!page?'disabled':''}>Previous</button><button id="next" ${page===pages-1?'disabled':''}>Next</button></div>`;
+  $('#tableView .scroll').innerHTML=`<table><thead><tr>${['#',...data.cols].map((c,j)=>cell(c,j,'th')).join('')}</tr></thead><tbody>${rows.slice(page*50,page*50+50).map(r=>'<tr>'+r.map((v,j)=>cell(v,j,'td')).join('')+'</tr>').join('')}</tbody></table>`;
+  $('#tableView .scroll').scrollTop=0;
+  $('#tableView .paging').innerHTML=`<span>${format(rows.length)} rows · Page ${page+1} of ${pages}</span><div><button id="prev" ${!page?'disabled':''}>Previous</button><button id="next" ${page===pages-1?'disabled':''}>Next</button></div>`;
   $('#prev').onclick=()=>{page--;showTable();};$('#next').onclick=()=>{page++;showTable();};
 }
 function chooseData() {
-  openDialog('Choose a dataset',`<p class="hint">Examples</p>${examples.map((e,i)=>`<button class="choice" data-example="${i}" aria-pressed="${e.data===state.data}">${miniature(e.kind)}<span><b>${esc(e.data.name)}</b><small>${e.kind} · ${e.data.values.length} rows</small></span></button>`).join('')}<div class="actions"><button class="btn primary" id="newData">${icon('upload')}Import data</button></div>`);
+  openDialog('Choose a dataset',`<p class="hint">Examples</p>${examples.map((e,i)=>`<button class="choice" data-example="${i}" aria-pressed="${e.data===state.raw}">${miniature(e.kind)}<span><b>${esc(e.data.name)}</b><small>${e.kind} · ${e.data.values.length} rows</small></span></button>`).join('')}<div class="actions"><button class="btn primary" id="newData">${icon('upload')}Import data</button></div>`);
   $$('[data-example]').forEach(b=>b.onclick=()=>loadExample(+b.dataset.example));
   $('#newData').onclick=()=>importData();
 }
@@ -328,8 +345,12 @@ function noteDialog(pos) {
 }
 function readProject(raw) {
   const d=raw.data;
-  const data=Model.table(d.name,d.cols,d.values);
-  const fields={data};
+  const source=Model.table(d.name,d.cols,d.values);
+  const formulas=(raw.formulas||[]).map(({name,expr})=>({name,expr}));
+  const data=Analysis.calculate(source,formulas);
+  const board=Analysis.validate(data,{...Analysis.initial(data),...raw.board});
+  const home=['dashboard','chart','pivot','data'].includes(raw.home)?raw.home:'chart';
+  const fields={data,raw:source,formulas,board,home};
   for(const key of ['project','title','subtitle','source'])fields[key]=String(raw[key]??'').slice(0,160);
   const valid=(key,values)=>{Model.check(values.includes(raw[key]),'Invalid project field '+key);fields[key]=raw[key];};
   valid('kind',Object.keys(names));valid('palette',Object.keys(palettes));
@@ -337,9 +358,9 @@ function readProject(raw) {
   const cols=data.cols.map((_,i)=>i);
   valid('x',cols);valid('y',[-2,-1,...cols]);valid('group',[-1,...cols]);
   for(const k of ['smooth','grid','legend'])fields[k]=!!raw[k];
-  const m=Model.aggregate(data,fields);
+  const m=currentModel(fields);
   const index=(v,def)=>Number.isInteger(v)?clamp(v,0,m.keys.length-1):def;
-  fields.lo=index(raw.lo,0);fields.hi=Math.max(fields.lo,index(raw.hi,m.keys.length-1));
+  fields.lo=Math.max(0,index(raw.lo,0));fields.hi=Math.max(fields.lo,index(raw.hi,m.keys.length-1));
   fields.hidden=m.groups.filter(k=>Array.isArray(raw.hidden)&&raw.hidden.includes(k));
   if(fields.hidden.length===m.groups.length)fields.hidden=[];
   const n=raw.note;
@@ -348,21 +369,21 @@ function readProject(raw) {
 }
 function importData(edit=false) {
   const section=edit?'':`<input type="file" id="file" hidden accept=".csv,.tsv,.txt,.json"><button class="drop" id="drop">${icon('upload')}Choose or drop a file<small>CSV, TSV, JSON or a saved Plotloom project</small></button>`;
-  openDialog(edit?'Edit data':'Import data',`${section}<label class="stack">${edit?'CSV data':'Or paste a table with column headers'}<textarea rows="7" id="pasted" placeholder="Year,Genre,Hours&#10;2024,Pop,560&#10;2025,Pop,740" spellcheck="false"></textarea></label><p class="hint">Your data stays in this browser. Use up to 25,000 rows, 400,000 cells and 10 MB. Export a project to keep your work.</p><div class="actions"><button class="btn primary" id="useData">${edit?'Apply changes':'Create chart'}</button></div>`,true);
+  openDialog(edit?'Edit data':'Import data',`${section}<label class="stack">${edit?'CSV data':'Or paste a table with column headers'}<textarea rows="7" id="pasted" placeholder="Year,Genre,Hours&#10;2024,Pop,560&#10;2025,Pop,740" spellcheck="false"></textarea></label><p class="hint">Your data stays in this browser. Use up to 25,000 rows, 400,000 cells and 10 MB. Export a project to keep your work.</p><div class="actions"><button class="btn primary" id="useData">${edit?'Apply changes':'Analyze data'}</button></div>`,true);
   const area=$('#pasted');
-  if(edit)area.value=Model.csv(state.data);
+  if(edit)area.value=Model.csv(state.raw);
   function accept(text,name) {
     try {
       if(text.trimStart().startsWith('{')){
         const raw=JSON.parse(text);
-        if(raw.format==='plotloom-1'){change(readProject(raw),false,true);return;}
+        if(['plotloom-1','plotloom-2'].includes(raw.format)){change(readProject(raw),false,true);return;}
       }
       const data=Model.parse(text,name);
-      if(edit && data.cols.join('\0')===state.data.cols.join('\0')) {
-        search='';page=0;view='chart';change({data,source:'Edited data'},true);return;
+      if(edit && data.cols.join('\0')===state.raw.cols.join('\0')) {
+        change({raw:data,data:Analysis.calculate(data,state.formulas),source:'Edited data'},true);return;
       }
       const rec=Model.recommend(data);
-      change(base({...rec,data,title:(rec.y===-2?'Values':data.cols[rec.y]||'Rows')+' by '+data.cols[rec.x],
+      change(base({...rec,data,home:'dashboard',title:(rec.y===-2?'Values':data.cols[rec.y]||'Rows')+' by '+data.cols[rec.x],
         subtitle:rec.group<0?'':'Grouped by '+data.cols[rec.group],source:name}),true,true);
     } catch(e){error(e);}
   }
@@ -372,7 +393,7 @@ function importData(edit=false) {
   async function load(file) {
     if(!file)return;
     try{
-      Model.check(file.size<10000000,'Use a file smaller than 10 MB.');
+      Model.check(file.size<36000000,'Use a project under 36 MB or a table under 10 MB.');
       const text=await file.text();
       if(modal.open && drop.isConnected)accept(text,file.name);
     }catch(e){error(e);}
@@ -402,7 +423,7 @@ $('#editor').onchange=e=>{
   if(label)change({[label]:e.target.value},false,false,true);
 };
 $$('[data-tab]').forEach(b=>b.onclick=()=>{currentTab=b.dataset.tab;editor();});
-$$('[data-view]').forEach(b=>b.onclick=()=>setView(b.dataset.view));
+$$('#views [data-view]').forEach(b=>b.onclick=()=>setView(b.dataset.view));
 $('#project').onclick=()=>textDialog(['project']);
 $('#caption').onclick=$('#subtitle').onclick=()=>textDialog(['title','subtitle','source']);
 $('#import').onclick=()=>importData();
@@ -412,7 +433,7 @@ $('#redo').onclick=()=>restore(future,past);
 $('#focus').onclick=()=>{
   const active=document.body.classList.toggle('focus');
   $('#focus').innerHTML=icon(active?'collapse':'expand');
-  $('#focus').title=active?'Exit expanded view':'Expand chart';
+  $('#focus').title=active?'Exit expanded view':'Expand view';
   $('#focus').setAttribute('aria-label',$('#focus').title);
   renderPreview();
 };
@@ -427,25 +448,45 @@ document.addEventListener('keydown',e=>{
   }
 });
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#graph'))hideTip();});
+examples.unshift(retailExample());
+$('#filter').onclick=()=>Board.filterDialog();
 loadExample(0);
+if(location.hash==='#compare')Board.filters([{col:0,kind:'range',min:'2025-01-01',max:'2025-12-31'}]);
 new ResizeObserver(()=>plot()).observe($('#graph'));
 $('#export').onclick=()=>{
   const choices=[
-    ['png','image','PNG image','2,400 pixels wide for slides and sharing'],
-    ['svg','code','SVG chart','Scalable vector artwork with editable text'],
-    ['json','save','Plotloom project','All data and settings. Open again with Import data.'],
-    ['csv','table','Source table','All rows, including hidden series and dates outside the view']
+    ...(view==='chart'&&drawing?[
+      ['png','image','PNG image','2,400 pixels wide for slides and sharing'],
+      ['svg','code','SVG chart','Scalable vector artwork with editable text']
+    ]:[]),
+    ...(['dashboard','pivot'].includes(view)?[['print','image','Print or save PDF','Current panels and visible pivot page. Choose landscape for wide tables.']]:[]),
+    ['pivot','pivot','Pivot CSV','All matching groups and totals, including other pages'],
+    ['filtered','filter','Filtered CSV','Matching rows and calculated fields. Ignores table search and chart zoom.'],
+    ['csv','table','Source CSV','All original rows and fields, including filtered-out rows'],
+    ['json','save','Plotloom project','Full source data, formulas and settings. Open again with Import data.']
   ];
   openDialog('Export',choices.map(([ext,ico,name,desc])=>`<button class="choice" data-format="${ext}">${icon(ico)}<span><b>${name}</b><small>${desc}</small></span></button>`).join(''));
   $$('[data-format]').forEach(b=>b.onclick=async()=>{
     const ext=b.dataset.format;
     b.disabled=true;
     try{
-      const data=ext==='csv'?new Blob(['\uFEFF',Model.csv(state.data,true)],{type:'text/csv;charset=utf-8'}):
-        ext==='json'?new Blob([JSON.stringify({format:'plotloom-1',...state})],{type:'application/json'}):
-        await Exporter.image(state,model,ext);
-      const name=(state.project.replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').trim()||'Plotloom')+(ext==='json'?'.plotloom':'')+'.'+ext;
-      Exporter.save(data,name);
+      if(ext==='print'){modal.close();window.print();return;}
+      const {raw,data,...rest}=state;
+      const board=state.board;
+      let output,suffix=ext;
+      if(['csv','filtered','pivot'].includes(ext)){
+        const table=ext==='csv'?raw:ext==='filtered'?{...data,values:model.values}:
+          Analysis.pivotTable(Analysis.pivot(model.values,data,board),data,board);
+        output=new Blob(['\uFEFF',Model.csv(table,true)],{type:'text/csv;charset=utf-8'});
+        suffix=ext==='csv'?'source.csv':ext+'.csv';
+      }else if(ext==='json'){
+        const project={...rest,format:'plotloom-2',data:{name:raw.name,cols:raw.cols,values:raw.values},home:view};
+        output=new Blob([JSON.stringify(project)],{type:'application/json'});
+        Model.check(output.size<36000000,'Project exceeds 36 MB. Narrow large filter lists or reduce the table.');
+        suffix='plotloom.json';
+      }else output=await Exporter.image(state,model,ext);
+      const name=(state.project.replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').trim()||'Plotloom')+'.'+suffix;
+      Exporter.save(output,name);
       modal.close();notify('Prepared '+name);
     }catch(e){b.disabled=false;error(e);}
   });
