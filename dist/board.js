@@ -253,7 +253,8 @@ const Board=(()=>{
     const years=d.types[b.axis]==='date'?A.distinct(d.values.map(r=>r[b.axis].slice(0,4)).filter(Boolean)).sort().reverse():[];
     const f=b.filters.find(rule=>rule.col===b.axis);
     const current=f?.kind==='range'&&f.min.endsWith('-01-01')&&f.max===f.min.slice(0,4)+'-12-31'?f.min.slice(0,4):f?'custom':'';
-    const items=[['','All dates'],...years.map(y=>[y,years.includes(String(+y-1))?y+' vs '+(+y-1):y])];
+    const available=new Set(years);
+    const items=[['','All dates'],...years.map(y=>[y,available.has(String(+y-1))?y+' vs '+(+y-1):y])];
     if(current==='custom'||current&&!years.includes(current))items.push([current,'Filtered dates']);
     $('#periodMenu').innerHTML=years.length?`<span class="control">${icon('date')}<select id="datePeriod" aria-label="Period">${options(items,current)}</select></span>`:'';
     if(years.length)$('#datePeriod').onchange=e=>{
@@ -295,7 +296,7 @@ const Board=(()=>{
         const prior=metric(cmp.prior,spec);
         const change=cmp.complete&&v!=null&&prior!=null&&(ratio||prior!==0)?
           (v-prior)*(ratio?1:100/Math.abs(prior)):null;
-        const desc=change==null?'No comparable value':(change>0?'+':'')+change.toFixed(2)+(ratio?' pp':'%')+' vs '+cmp.prev;
+        const desc=!Number.isFinite(change)?'No comparable value':(change>0?'+':'')+change.toFixed(2)+(ratio?' pp':'%')+' vs '+cmp.prev;
         delta=`<small class="delta ${change>0?'gain':change<0?'loss':''}" title="Previous · ${esc(display(prior,spec,false))}">${desc}</small>`;
       }
       const series=d.types[b.axis]==='text'||points.length>500?'':spark(points.map(p=>active?p.value:metric(p.rows,spec)),color[j]);
@@ -359,10 +360,18 @@ const Board=(()=>{
     const low=Math.min(0,...nums),high=Math.max(0,...nums);
     const magnitude=Math.pow(10,Math.floor(Math.log10((high-low||1)/4)));
     const step=[1,1.5,2,2.5,3,4,5,6,8,10].find(a=>a*magnitude>=(high-low||1)/4)*magnitude;
+    if(!Number.isFinite(step)||step<=0){
+      mount.innerHTML='<div class="empty">Rescale extreme values to plot this measure.</div>';
+      return;
+    }
     const lo=Math.floor(low/step),hi=Math.ceil(high/step)||(!lo?1:0);
     const y=v=>height-(v/step-lo)/(hi-lo)*(height-12);
     const time=p=>date?Date.parse(p.key.replace(/ Q([1-4])$/,(_,q)=>'-'+String(q*3-2).padStart(2,'0'))):Model.number(p.key);
     const ticks=points.map(time),span=ticks.at(-1)-ticks[0];
+    if(!categorical&&(!ticks.every(Number.isFinite)||!Number.isFinite(span))){
+      mount.innerHTML='<div class="empty">Rescale the horizontal field to plot this range.</div>';
+      return;
+    }
     const x=i=>left+(right-left)*(categorical?(i+.5)/n:span?(ticks[i]-ticks[0])/span:pos(i,n));
     const dot=(i,v,r)=>`<circle cx="${x(i)}" cy="${y(v)}" r="${r}" fill="var(--main)" stroke="white" stroke-width="1.5"/>`;
     const path=(vs,fill=false)=>vs.map((v,i)=>{

@@ -54,6 +54,7 @@ function openDialog(title,content,wide=false) {
   modal.innerHTML=`<div class="dialogtop"><h2 id="modalTitle">${esc(title)}</h2><button class="icon" aria-label="Close" id="closeDialog">${icon('close')}</button></div>${content}<p role="alert" class="error"></p>`;
   $('#closeDialog').onclick=()=>modal.close();
   if(!modal.open)modal.showModal();
+  modal.scrollTop=0;
 }
 function error(e){$('#modal .error').textContent=e.message||String(e);}
 function base(example) {
@@ -372,7 +373,10 @@ function importData(edit=false) {
   const section=edit?'':`<input type="file" id="file" hidden accept=".csv,.tsv,.txt,.json"><button class="drop" id="drop">${icon('upload')}Choose or drop a file<small>CSV, TSV, JSON or a saved Plotloom project</small></button>`;
   openDialog(edit?'Edit data':'Import data',`${section}<label class="stack">${edit?'CSV data':'Or paste a table with column headers'}<textarea rows="7" id="pasted" placeholder="Year,Genre,Hours&#10;2024,Pop,560&#10;2025,Pop,740" spellcheck="false"></textarea></label><p class="hint">Your data stays in this browser. Use up to 25,000 rows, 400,000 cells and 10 MB. Export a project to keep your work.</p><div class="actions"><button class="btn primary" id="useData">${edit?'Apply changes':'Analyze data'}</button></div>`,true);
   const area=$('#pasted');
-  if(edit)area.value=Model.csv(state.raw);
+  if(edit){
+    area.value=Model.csv(state.raw);
+    $('#modal .hint').textContent='You are editing all source rows, including filtered rows. Keeping column names and order preserves formulas. Changing columns starts a new analysis.';
+  }
   function accept(text,name) {
     try {
       if(text.trimStart().startsWith('{')){
@@ -454,7 +458,11 @@ document.addEventListener('pointerdown',e=>{if(!e.target.closest('#graph'))hideT
 examples.unshift(retailExample());
 $('#filter').onclick=()=>Board.filterDialog();
 loadExample(0);
-if(location.hash==='#compare')Board.filters([{col:0,kind:'range',min:'2025-01-01',max:'2025-12-31'}]);
+if(['#compare','#margin'].includes(location.hash)){
+  const filters=[{col:0,kind:'range',min:'2025-01-01',max:'2025-12-31'}];
+  const spec=location.hash==='#margin'?{measure:5,agg:'Ratio %',denominator:4}:{};
+  change({board:{...state.board,...spec,filters}},true);
+}
 new ResizeObserver(()=>plot()).observe($('#graph'));
 $('#export').onclick=()=>{
   const choices=[
