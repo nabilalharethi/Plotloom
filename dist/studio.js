@@ -3,6 +3,7 @@ const $=q=>document.querySelector(q);
 const $$=q=>[...document.querySelectorAll(q)];
 const {esc,format,short,compact,names,palettes,colorAt,clamp,sum}=Charts;
 const icons={
+  join:'M11 12a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2 M13 12a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
   filter:'M3 4h18l-7 9v6l-4 2v-8z',pivot:'M3 5h18v15H3z M9 5v15 M3 11h18 M14 16h3m-1.5-1.5v3',
   calc:'M3 19q4 3 6-7l1-5q1-5 5-3 M5 10h8m1 3 6 7m-6 0 6-7',
   undo:'M9 5 4 10l5 5 M4 10h10a6 6 0 0 1 0 12h-2',redo:'m15 5 5 5-5 5 M20 10H10a6 6 0 0 0 0 12h2',
@@ -376,8 +377,10 @@ function importData(edit=false) {
     try {
       if(text.trimStart().startsWith('{')){
         const raw=JSON.parse(text);
+        Model.check(raw&&typeof raw==='object','Use a saved project or a JSON array.');
         if(['plotloom-1','plotloom-2'].includes(raw.format)){change(readProject(raw),false,true);return;}
       }
+      Model.check(new Blob([text]).size<10000000,'Use a source table under 10 MB.');
       const data=Model.parse(text,name);
       if(edit && data.cols.join('\0')===state.raw.cols.join('\0')) {
         change({raw:data,data:Analysis.calculate(data,state.formulas),source:'Edited data'},true);return;

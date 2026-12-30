@@ -3,7 +3,6 @@ const Board=(()=>{
   const A=Analysis;
   const text=n=>n==null?'—':format(n);
   const label=v=>v||'(blank)';
-  const wrap=(v,name)=>[v,name];
   const options=(items,selected)=>items.map(([v,t])=>`<option value="${esc(v)}" ${v===selected?'selected':''}>${esc(t)}</option>`).join('');
   const fields=()=>state.data.cols.map((name,i)=>[i,name]);
   const numeric=()=>fields().filter(([i])=>state.data.types[i]==='number');
@@ -54,19 +53,89 @@ const Board=(()=>{
       return `<button data-filter="${i}" aria-pressed="${active}">${icon(d.types[i])}<span class="truncate">${esc(name)}</span>${icon(active?'check':'add')}</button>`;
     }).join('');
     $('#editor').innerHTML=section('Dataset',`<button class="chooser" id="chooseData">${icon('data')}<span class="truncate">${esc(d.name)}</span>${icon('down')}</button>`,
-      '<button class="link" id="profile">Profile</button>')
+      '<span class="sourceTools"><button class="link" id="join">Join data</button><button class="link" id="profile">Profile</button></span>')
       +section('Measure',settings+edits,`<button class="link" id="formula">${icon('calc')}New field</button>`)
       +section('Breakdown',group)
       +section('Filters',`<div class="filterList">${filterList}</div>`,b.filters.length?'<button class="link" id="resetFilters">Clear all</button>':'')
       +section('Color palette',paletteButton());
     $('#chooseData').onclick=chooseData;
     $('#profile').onclick=profileDialog;
+    $('#join').onclick=joinDialog;
     $('#colors').onclick=chooseColors;
     $('#formula').onclick=()=>formulaDialog();
     if($('#resetFilters'))$('#resetFilters').onclick=()=>filters([]);
     $$('[data-formula]').forEach(btn=>btn.onclick=()=>formulaDialog(+btn.dataset.formula));
     $$('[data-filter]').forEach(btn=>btn.onclick=()=>filterDialog(+btn.dataset.filter));
     bindSelectors($('#editor'));
+  }
+  function joinDialog(){
+    const source=state.raw;
+    const sample=source.cols.includes('Market')&&state.data.name==='Nordic retail';
+    openDialog('Join a lookup table',`<p class="hint">Add columns to ${esc(source.name)} using a shared field. The preview checks every source row, including rows hidden by filters.</p>
+      <input type="file" id="lookupFile" accept=".csv,.tsv,.txt,.json" hidden>
+      <div class="joinTools"><button class="btn" id="openLookup">${icon('upload')}Choose file</button>${sample?'<button id="sampleLookup" class="link">Try sample teams</button>':''}</div>
+      <label class="stack">Or paste a lookup table<textarea rows="4" id="lookupText" placeholder="Market,Team&#10;Sweden,North&#10;Denmark,South" spellcheck="false"></textarea></label>
+      <div class="actions"><button id="previewLookup" class="btn primary">Preview join</button></div>`,true);
+    const area=$('#lookupText'),file=$('#lookupFile');
+    function preview(text,name){
+      try{
+        Model.check(new Blob([text]).size<10000000,'Choose a lookup table under 10 MB.');
+        const lookup=Model.parse(text,name);
+        Model.check(lookup.cols.length>1,'Include a key and at least one additional field.');
+        configureJoin(lookup);
+      }catch(e){error(e);}
+    }
+    $('#openLookup').onclick=()=>file.click();
+    file.onchange=async()=>{
+      const f=file.files[0];if(!f)return;
+      try{
+        Model.check(f.size<10000000,'Choose a lookup table under 10 MB.');
+        const text=await f.text();
+        if(file.isConnected&&modal.open)preview(text,f.name);
+      }catch(e){error(e);}
+    };
+    if(sample)$('#sampleLookup').onclick=()=>{
+      area.value='Market,Sales team\nSweden,North\nDenmark,South\nNorway,West\nFinland,North\nIceland,West';
+    };
+    $('#previewLookup').onclick=()=>preview(area.value,'Pasted lookup');
+  }
+  function configureJoin(lookup){
+    const source=state.raw;
+    const common=source.cols.find(c=>lookup.cols.includes(c));
+    const key=(id,title,d)=>`<label class="stack">${title}<select id="${id}">${options(d.cols.map((c,i)=>[i,c]),Math.max(0,d.cols.indexOf(common)))}</select></label>`;
+    openDialog('Preview join',`<p class="hint">${esc(source.name)} · ${format(source.values.length)} rows &nbsp; + &nbsp; ${esc(lookup.name)} · ${format(lookup.values.length)} rows</p>
+      <div class="pair">${key('leftKey','Source key',source)}${key('rightKey','Lookup key',lookup)}</div>
+      <label class="stack">Join type<select id="joinMode"><option value="left">Left · Keep every source row</option><option value="inner">Inner · Keep matching rows only</option></select></label>
+      <div id="matchStats" role="status"></div><h3>Fields to add</h3><div id="joinColumns"></div>
+      <p class="hint">Keys must match exactly. Blank keys never match. Duplicate field names get a number. The joined table becomes the new source for this project.</p>
+      <div class="actions"><button class="btn" id="otherLookup">Change table</button><button class="btn primary" id="joinNow">${icon('join')}Apply join</button></div>`,true);
+    const left=$('#leftKey'),right=$('#rightKey'),mode=$('#joinMode');
+    function columns(){
+      $('#joinColumns').innerHTML=lookup.cols.map((c,i)=>i===+right.value?'':`<label><input type="checkbox" checked data-join="${i}">${esc(c)}</label>`).join('');
+    }
+    function refresh(){
+      error('');
+      const plan=A.joinPlan(source,lookup,+left.value,+right.value);
+      const issues=plan.duplicates.length?'Duplicate lookup keys · '+plan.duplicates.slice(0,3).join(', ')+'. Choose a unique key or clean the lookup table.':
+        !plan.matched?'No matches. Check the key fields.':'';
+      const count=mode.value==='left'?source.values.length:plan.matched;
+      $('#matchStats').textContent=format(plan.matched)+' matched · '+format(plan.unmatched)+' unmatched · '+format(count)+' output rows'+(plan.blanks?' · '+plan.blanks+' blank lookup keys ignored':'');
+      $('#joinNow').disabled=!!issues;
+      if(issues)error(issues);
+    }
+    left.onchange=mode.onchange=refresh;
+    right.onchange=()=>{columns();refresh();};
+    columns();refresh();
+    $('#otherLookup').onclick=joinDialog;
+    $('#joinNow').onclick=()=>{
+      try{
+        const selected=$$('[data-join]:checked').map(el=>+el.dataset.join);
+        const joined=A.join(state,lookup,+left.value,+right.value,selected,mode.value);
+        const note=state.source?state.source+' + '+lookup.name:source.name+' + '+lookup.name;
+        change({...joined,source:note.slice(0,160)},true);
+        if(!modal.open)notify(selected.length+' field'+(selected.length===1?'':'s')+' added to '+format(joined.raw.values.length)+' rows');
+      }catch(e){error(e);}
+    };
   }
   function profileDialog(){
     const profiles=A.profile(model.values,state.data);

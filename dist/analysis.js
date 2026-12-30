@@ -84,6 +84,63 @@ const Analysis = (() => {
     });
     return {name:source.name,cols,types,values};
   }
+  // Match exact strings. A single lookup record may enrich many fact rows.
+  function joinPlan(source,lookup,leftKey,rightKey){
+    check(source.cols[leftKey]&&lookup.cols[rightKey],'Select a key on both sides.');
+    const index=new Map(),duplicates=new Set();
+    let blanks=0;
+    for(const r of lookup.values){
+      const k=r[rightKey];
+      if(!k){blanks++;continue;}
+      if(index.has(k))duplicates.add(k);
+      else index.set(k,r);
+    }
+    const matches=source.values.map(r=>index.get(r[leftKey]));
+    const matched=matches.filter(Boolean).length;
+    return {matched,unmatched:matches.length-matched,duplicates:[...duplicates],blanks,matches};
+  }
+  function join(state,lookup,leftKey,rightKey,selected,mode){
+    const source=state.raw;
+    check(['left','inner'].includes(mode),'Choose a left or inner join.');
+    const plan=joinPlan(source,lookup,leftKey,rightKey);
+    check(!plan.duplicates.length,'Each nonblank lookup key must be unique.');
+    check(plan.matched,'No matching keys. Check the two fields and their formatting.');
+    check(selected.length&&new Set(selected).size===selected.length&&selected.every(i=>Number.isInteger(i)&&i!==rightKey&&lookup.cols[i]),
+      'Choose at least one new field from the lookup table.');
+    const size=source.cols.length+selected.length+state.formulas.length;
+    const count=mode==='left'?source.values.length:plan.matched;
+    check(size<=100&&count*size<=400000,'Join would exceed 100 fields or 400,000 cells. Choose fewer fields.');
+    const names=new Set(state.data.cols);
+    const extra=selected.map(i=>{
+      const name=lookup.cols[i];
+      let candidate=name,suffix=1;
+      while(names.has(candidate)){
+        const tag=' ('+(++suffix)+')';
+        candidate=name.slice(0,100-tag.length).trimEnd()+tag;
+      }
+      names.add(candidate);
+      return candidate;
+    });
+    let bytes=0;
+    const encoder=new TextEncoder();
+    const rows=[];
+    for(const [i,row] of source.values.entries()){
+      const match=plan.matches[i];
+      if(!match&&mode==='inner')continue;
+      const next=[...row,...selected.map(j=>match?.[j]??'')];
+      bytes+=encoder.encode(JSON.stringify(next)).length+1;
+      check(bytes<30000000,'Joined data is too large to save. Choose fewer fields.');
+      rows.push(next);
+    }
+    const raw=Model.table(source.name,[...source.cols,...extra],rows);
+    const data=calculate(raw,state.formulas);
+    // Appended source fields are inserted before any derived fields.
+    const move=i=>i>=source.cols.length?i+selected.length:i;
+    const board={...state.board,filters:state.board.filters.map(f=>({...f,col:move(f.col)}))};
+    for(const key of ['axis','by','columns','measure','denominator'])board[key]=move(board[key]);
+    validate(data,board);
+    return {raw,data,board,x:move(state.x),y:move(state.y),group:move(state.group)};
+  }
   function initial(d) {
     const ids=d.cols.map((_,i)=>i);
     const date=ids.find(i=>d.types[i]==='date');
@@ -101,6 +158,7 @@ const Analysis = (() => {
     for(const k of ['axis','by','columns','measure','denominator']){
       check(index(b[k])||(['columns','measure','denominator'].includes(k)&&b[k]===-1),'Invalid field for '+k+'.');
     }
+    check(b.columns!==b.by,'Choose different fields for rows and columns.');
     check(aggregations.includes(b.agg) && grains.includes(b.grain) && ['High','Low','Name'].includes(b.sort),'Invalid dashboard settings.');
     check([5,6,10,20].includes(b.limit) && typeof b.average==='boolean','Invalid display settings.');
     check(b.measure!==-1||b.agg==='Count','Select a field for this summary.');
@@ -219,6 +277,7 @@ const Analysis = (() => {
     const year=mask.min.slice(0,4);
     if(mask.min!==year+'-01-01'||mask.max!==year+'-12-31')return null;
     const prev=String(Number(year)-1).padStart(4,'0');
+    if(!d.values.some(r=>r[b.axis].startsWith(prev+'-')))return null;
     const months=new Set(rows.map(r=>r[b.axis].slice(5,7)));
     const prior=filter(d,b.filters,b.axis).filter(r=>r[b.axis].startsWith(prev+'-')&&months.has(r[b.axis].slice(5,7)));
     const complete=months.size>0&&months.size===new Set(prior.map(r=>r[b.axis].slice(5,7))).size;
@@ -241,6 +300,6 @@ const Analysis = (() => {
         min:ordered[0],max:ordered.at(-1),median:type==='number'&&values.length?median(values):null};
     });
   }
-  return {comparison,compile,calculate,initial,validate,filter,bucket,aggregations,grains,summary,sorted,pivot,pivotTable,trend,rolling,profile,distinct};
+  return {joinPlan,join,comparison,compile,calculate,initial,validate,filter,bucket,aggregations,grains,summary,sorted,pivot,pivotTable,trend,rolling,profile,distinct};
 })();
 if(typeof module!=='undefined')module.exports=Analysis;

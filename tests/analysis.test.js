@@ -105,3 +105,41 @@ test('restored dashboard settings must use valid fields, ranges and aggregations
     assert.throws(()=>A.validate(d,{...base,...patch}));
   }
 });
+
+function fixture(){
+  const raw=Model.parse('Key,Price,Cost\n01,5,3\n01,4,1\n02,4,3\n,10,5');
+  const formulas=[{name:'Margin',expr:'[Price]-[Cost]'}],data=A.calculate(raw,formulas);
+  return {raw,formulas,data,x:0,y:3,group:-1,board:{...A.initial(data),measure:3,
+    filters:[{col:3,kind:'range',min:'1',max:'3'}]}};
+}
+test('left join preserves duplicate fact keys, blank rows and existing formula references',()=>{
+  const s=fixture(),dim=Model.parse('Key,Team,Margin\n01,East,A\n,Blank,B');
+  const p=A.joinPlan(s.raw,dim,0,0);
+  assert.deepEqual([p.matched,p.unmatched,p.blanks],[2,2,1]);
+  const out=A.join(s,dim,0,0,[1,2],'left');
+  assert.deepEqual(out.data.cols,['Key','Price','Cost','Team','Margin (2)','Margin']);
+  assert.deepEqual(out.data.values.map(r=>r[3]),['East','East','','']);
+  assert.equal(out.y,5);
+  assert.equal(out.board.measure,5);
+  assert.equal(out.group,-1);
+  assert.equal(out.board.filters[0].col,5);
+  assert.equal(A.summary(A.filter(out.data,out.board.filters),5,'Sum'),6);
+  assert.equal(s.raw.cols.length,3);
+  assert.equal(s.board.filters[0].col,3);
+});
+test('inner join keeps only exact matches, avoiding numeric ID coercion',()=>{
+  const s=fixture(),dim=Model.parse('ID,Team\n1,West\n02,East');
+  const out=A.join(s,dim,0,0,[1],'inner');
+  assert.deepEqual(out.data.values,[['02','4','3','East','1']]);
+});
+test('a join with ambiguous lookup keys or no matches stops before changing data',()=>{
+  const s=fixture(),dim=Model.parse('ID,Team\n01,West\n01,East');
+  assert.deepEqual(A.joinPlan(s.raw,dim,0,0).duplicates,['01']);
+  assert.throws(()=>A.join(s,dim,0,0,[1],'left'),/unique/);
+  assert.throws(()=>A.join(s,Model.parse('ID,Team\n1,A'),0,0,[1],'left'),/No matching/);
+  assert.throws(()=>A.join(s,Model.parse('ID,Team\n01,A'),0,0,[],'left'),/new field/);
+});
+test('the first year has no artificial comparison against a missing year',()=>{
+  const b={...base,filters:[{...year,min:'2023-01-01',max:'2023-12-31'}]};
+  assert.equal(A.comparison(d,b,A.filter(d,b.filters)),null);
+});
