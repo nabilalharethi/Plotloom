@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>Plotloom · Visualization studio</title>
+  <link rel="icon" href="logo.svg">
+  <link rel="stylesheet" href="studio.css">
+  <script defer src="model.js"></script>
+  <script defer src="examples.js"></script>
+  <script defer src="charts.js"></script>
+  <script defer src="export.js"></script>
+  <script defer src="studio.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="logo.svg" alt="" width="34" height="34">Plotloom</div>
+    <span class="divider"></span>
+    <button id="project" title="Rename project"></button>
+    <div class="spacer"></div>
+    <div class="history">
+      <button id="undo" class="icon" aria-label="Undo" title="Undo (Ctrl+Z)" data-icon="undo"></button>
+      <button id="redo" class="icon" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" data-icon="redo"></button>
+      <span class="divider"></span>
+    </div>
+    <button id="import" class="btn" data-icon="upload">Import<span class="extra">&nbsp;data</span></button>
+    <button id="export" class="btn primary" data-icon="download">Export <i data-icon="down"></i></button>
+  </header>
+  <main>
+    <aside aria-label="Chart editor">
+      <div id="tabs">
+        <button data-tab="build" data-icon="sliders" aria-pressed="true">Build</button>
+        <button data-tab="style" data-icon="palette" aria-pressed="false">Style</button>
+      </div>
+      <div id="editor"></div>
+    </aside>
+    <section class="workspace" aria-label="Preview">
+      <div class="toolbar">
+        <div class="switch">
+          <button data-view="chart" aria-pressed="true" data-icon="chart">Chart</button>
+          <button data-view="data" aria-pressed="false" data-icon="table">Data</button>
+        </div>
+        <div class="spacer"></div>
+        <button id="note" data-icon="note">Annotate</button>
+        <span class="divider"></span>
+        <button id="focus" class="icon" aria-label="Expand chart" title="Expand chart" data-icon="expand"></button>
+      </div>
+      <article id="paper">
+        <div id="heading">
+          <button class="edittext" id="caption" title="Edit chart text"></button>
+          <button id="subtitle" class="edittext" title="Edit chart text"></button>
+        </div>
+        <div id="legend" aria-label="Visible series"></div>
+        <div id="graph"></div>
+        <div id="foot"></div>
+      </article>
+      <div id="tableView" hidden></div>
+      <div id="range" hidden></div>
+      <div id="status" role="status"></div>
+    </section>
+  </main>
+  <dialog id="modal" aria-labelledby="modalTitle"></dialog>
+  <div id="tip" hidden></div>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
